@@ -1,0 +1,80 @@
+name: Build AutoPFP plugin zip
+
+# Save as .github/workflows/build-autopfp.yml in WaxY501/PfpPlugin.
+# Run: Actions tab -> "Build AutoPFP plugin zip" -> Run workflow.
+# Result: download the zip from the run's "Artifacts" section.
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # The source zip sits in the repo root. Unpack it inside the runner so plugins/autopfp/ exists.
+      - name: Unpack AutoPFP source zip
+        shell: bash
+        run: |
+          latest="$(ls -1 AutoPFP-Folders-*-source.zip 2>/dev/null | sort -V | tail -n1 || true)"
+          if [ -n "$latest" ]; then
+            echo "Unpacking $latest"
+            rm -rf plugins/autopfp
+            unzip -o "$latest" -x 'BUILD-INSTRUCTIONS.txt'
+          else
+            echo "No source zip in repo root - using plugins/autopfp as committed."
+          fi
+          test -f plugins/autopfp/manifest.json || { echo "plugins/autopfp/manifest.json missing"; exit 1; }
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install Android SDK pieces (platform 36 + build-tools)
+        shell: bash
+        run: |
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --licenses >/dev/null || true
+          "$SDKM" "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Install JS dependencies
+        run: bun install
+
+      # Needs the repo secret READ_PACKAGES_TOKEN (a personal access token with read:packages).
+      - name: Build plugin zips
+        shell: bash
+        env:
+          ORG_GRADLE_PROJECT_GitHubPackagesUsername: ${{ github.repository_owner }}
+          ORG_GRADLE_PROJECT_GitHubPackagesPassword: ${{ secrets.READ_PACKAGES_TOKEN }}
+        run: |
+          chmod +x ./gradlew
+          ./gradlew packageAllPlugins --stacktrace
+
+      - name: Check output
+        shell: bash
+        run: |
+          ls -la build/dist
+          ls build/dist/com.khopdi.autopfp@*.zip
+
+      - name: Upload AutoPFP plugin zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: AutoPFP-Rotator
+          path: build/dist/com.khopdi.autopfp@*.zip
+          if-no-files-found: error
